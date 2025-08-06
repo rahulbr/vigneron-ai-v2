@@ -1,0 +1,11 @@
+{
+    "name": "Vigneron.AI",
+    "short_name": "Vigneron",
+    "theme_color": "#4F46E5",
+    "background_color": "#ffffff",
+    "display": "standalone",
+    "orientation": "portrait",
+    "scope": "/",
+    "start_url": "/",
+    "icons": []
+  }
