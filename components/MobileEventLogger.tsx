@@ -1,26 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Camera, MapPin, Wifi, WifiOff, Save, Upload, CheckCircle, AlertCircle, Loader2 } from 'lucide-react';
+import { supabase } from '../lib/supabase';
+import { getOfflineManager } from '../lib/offline/offlineManager';
 
-// Mock offline manager - replace with actual import
-const offlineManager = {
-  saveEvent: async (event) => {
-    console.log('Saving event:', event);
-    return 'mock-event-id';
-  },
-  saveAttachment: async (eventId, file) => {
-    console.log('Saving attachment:', eventId, file);
-    return 'mock-attachment-id';
-  },
-  getSyncStatus: async () => ({
-    pending: 2,
-    synced: 10,
-    conflicts: 0,
-    errors: 0
-  }),
-  syncPendingEvents: async () => {
-    console.log('Syncing events...');
-  }
-};
+
+const offlineManager = getOfflineManager();
 
 // Event type definitions
 const EVENT_TYPES = {
@@ -77,20 +61,8 @@ const EVENT_TYPES = {
   }
 };
 
-// Mock data for demo
-const MOCK_VINEYARDS = [
-  { id: 'v1', name: 'North Block', organization_id: 'org1' },
-  { id: 'v2', name: 'South Block', organization_id: 'org1' }
-];
-
-const MOCK_BLOCKS = [
-  { id: 'b1', vineyard_id: 'v1', name: 'Block A', variety: 'Pinot Noir' },
-  { id: 'b2', vineyard_id: 'v1', name: 'Block B', variety: 'Chardonnay' },
-  { id: 'b3', vineyard_id: 'v2', name: 'Block C', variety: 'Merlot' }
-];
-
 export default function MobileEventLogger() {
-  const [isOnline, setIsOnline] = useState(true); // Default to true, will update on mount
+  const [isOnline, setIsOnline] = useState(true);
   const [selectedEventType, setSelectedEventType] = useState(null);
   const [formData, setFormData] = useState({});
   const [selectedVineyard, setSelectedVineyard] = useState('');
@@ -100,6 +72,14 @@ export default function MobileEventLogger() {
   const [isSaving, setIsSaving] = useState(false);
   const [syncStatus, setSyncStatus] = useState(null);
   const [showSuccess, setShowSuccess] = useState(false);
+  
+  // Real data states
+  const [vineyards, setVineyards] = useState([]);
+  const [blocks, setBlocks] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [organizationId, setOrganizationId] = useState('org-1'); // Default to org-1 for now
+  const [userId, setUserId] = useState(null);
+  
   const fileInputRef = useRef(null);
 
   useEffect(() => {
@@ -113,8 +93,8 @@ export default function MobileEventLogger() {
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     
-    // Get initial sync status
-    loadSyncStatus();
+    // Load all initial data
+    loadInitialData();
     
     // Get current location
     getCurrentLocation();
@@ -125,26 +105,79 @@ export default function MobileEventLogger() {
     };
   }, []);
 
-  const loadSyncStatus = async () => {
-    const status = await offlineManager.getSyncStatus();
-    setSyncStatus(status);
+  const loadInitialData = async () => {
+    try {
+      // Get current user
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user) {
+        setUserId(user.id);
+      } else {
+        // For demo, use a default user ID - replace with actual auth
+        setUserId('user-1');
+      }
+      
+      // Load vineyard data
+      await loadVineyardData();
+      
+      // Load sync status
+      await loadSyncStatus();
+    } catch (error) {
+      console.error('Error loading initial data:', error);
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const getCurrentLocation = () => {
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (position) => {
-          setLocation({
-            lat: position.coords.latitude,
-            lng: position.coords.longitude,
-            accuracy: position.coords.accuracy
-          });
-        },
-        (error) => {
-          console.error('Location error:', error);
-        },
-        { enableHighAccuracy: true, timeout: 5000 }
-      );
+  const loadVineyardData = async () => {
+    try {
+      console.log('Loading all vineyards...');
+      
+      // Simplified query - no filter
+      const { data: vineyardData, error: vineyardError } = await supabase
+        .from('vineyards')
+        .select('*');
+      
+      console.log('Vineyard result:', { vineyardData, vineyardError });
+      
+      if (vineyardError) {
+        console.error('Vineyard error details:', vineyardError);
+        throw vineyardError;
+      }
+      
+      if (vineyardData) {
+        console.log(`Found ${vineyardData.length} vineyards`);
+        setVineyards(vineyardData);
+      }
+      
+      // Simplified blocks query
+      const { data: blockData, error: blockError } = await supabase
+        .from('blocks')
+        .select('*');
+      
+      console.log('Block result:', { blockData, blockError });
+      
+      if (blockError) {
+        console.error('Block error details:', blockError);
+        throw blockError;
+      }
+      
+      if (blockData) {
+        console.log(`Found ${blockData.length} blocks`);
+        setBlocks(blockData);
+      }
+    } catch (error) {
+      console.error('Error loading vineyard data:', error);
+      
+      // Fallback to test data so you can continue
+      console.log('Using fallback test data...');
+      setVineyards([
+        { id: 'v-1', name: 'Test Vineyard 1', organization_id: 'org-1' },
+        { id: 'v-2', name: 'Test Vineyard 2', organization_id: 'org-1' }
+      ]);
+      setBlocks([
+        { id: 'b-1', vineyard_id: 'v-1', name: 'Block A', variety: 'Pinot Noir' },
+        { id: 'b-2', vineyard_id: 'v-1', name: 'Block B', variety: 'Chardonnay' }
+      ]);
     }
   };
 
@@ -179,13 +212,16 @@ export default function MobileEventLogger() {
     setIsSaving(true);
     
     try {
+      // Get the actual event type ID from database or use the mock one
+      const eventTypeId = EVENT_TYPES[selectedEventType].id;
+      
       // Create event object
       const event = {
-        organization_id: 'org1', // Would come from auth context
+        organization_id: organizationId,
         vineyard_id: selectedVineyard,
         block_id: selectedBlock || null,
-        event_type_id: EVENT_TYPES[selectedEventType].id,
-        created_by: 'user1', // Would come from auth
+        event_type_id: eventTypeId,
+        created_by: userId,
         occurred_at: new Date().toISOString(),
         location: location,
         data: formData,
@@ -193,7 +229,7 @@ export default function MobileEventLogger() {
         weather_data: null // Could fetch from weather API
       };
 
-      // Save event offline
+      // Save event (works offline)
       const eventId = await offlineManager.saveEvent(event);
       
       // Save photos
@@ -209,6 +245,7 @@ export default function MobileEventLogger() {
       setFormData({});
       setPhotos([]);
       setSelectedEventType(null);
+      setSelectedBlock('');
       
       // Refresh sync status
       loadSyncStatus();
@@ -216,6 +253,8 @@ export default function MobileEventLogger() {
       // Try to sync if online
       if (isOnline) {
         offlineManager.syncPendingEvents();
+        // Refresh sync status after a delay
+        setTimeout(loadSyncStatus, 2000);
       }
     } catch (error) {
       console.error('Failed to save event:', error);
@@ -275,6 +314,7 @@ export default function MobileEventLogger() {
             {field.type === 'number' && (
               <input
                 type="number"
+                inputMode="decimal"
                 value={formData[field.name] || ''}
                 onChange={(e) => handleFormChange(field.name, e.target.value)}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -309,6 +349,18 @@ export default function MobileEventLogger() {
       </div>
     );
   };
+
+  // Show loading state while fetching data
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+        <div className="text-center">
+          <Loader2 className="w-8 h-8 animate-spin mx-auto mb-4 text-blue-600" />
+          <p className="text-gray-600">Loading vineyard data...</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-gray-50 pb-20">
@@ -375,7 +427,7 @@ export default function MobileEventLogger() {
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
               >
                 <option value="">Select vineyard...</option>
-                {MOCK_VINEYARDS.map(v => (
+                {vineyards.map(v => (
                   <option key={v.id} value={v.id}>{v.name}</option>
                 ))}
               </select>
@@ -392,11 +444,11 @@ export default function MobileEventLogger() {
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
                   <option value="">Select block...</option>
-                  {MOCK_BLOCKS
+                  {blocks
                     .filter(b => b.vineyard_id === selectedVineyard)
                     .map(b => (
                       <option key={b.id} value={b.id}>
-                        {b.name} - {b.variety}
+                        {b.name} {b.variety && `- ${b.variety}`}
                       </option>
                     ))}
                 </select>
@@ -516,7 +568,7 @@ export default function MobileEventLogger() {
         </div>
       )}
 
-      {/* Bottom Navigation (optional) */}
+      {/* Bottom Navigation */}
       <div className="fixed bottom-0 left-0 right-0 bg-white border-t">
         <div className="grid grid-cols-3 divide-x">
           <button className="py-3 text-center text-blue-600">
@@ -528,10 +580,12 @@ export default function MobileEventLogger() {
             <span className="text-xs">Map View</span>
           </button>
           <button 
-            onClick={() => {
+            onClick={async () => {
               if (isOnline) {
-                offlineManager.syncPendingEvents();
-                loadSyncStatus();
+                await offlineManager.syncPendingEvents();
+                setTimeout(loadSyncStatus, 1000);
+              } else {
+                alert('No internet connection. Events will sync when online.');
               }
             }}
             className="py-3 text-center text-gray-600"

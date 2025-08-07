@@ -73,20 +73,32 @@ export class OfflineEventManager {
 
   constructor() {
     this.db = db;
-    this.deviceId = this.getOrCreateDeviceId();
-    this.initializeSync();
-    this.setupEventListeners();
+    
+    // Only initialize on client side
+    if (typeof window !== 'undefined') {
+      this.deviceId = this.getOrCreateDeviceId();
+      this.initializeSync();
+      this.setupEventListeners();
+    } else {
+      this.deviceId = 'server-device';
+    }
   }
 
-  // Device ID Management
-  private getOrCreateDeviceId(): string {
-    let deviceId = localStorage.getItem('vigneron_device_id');
-    if (!deviceId) {
-      deviceId = `device_${uuidv4()}`;
-      localStorage.setItem('vigneron_device_id', deviceId);
-    }
-    return deviceId;
+
+// Device ID Management
+private getOrCreateDeviceId(): string {
+  // Check if we're in the browser
+  if (typeof window === 'undefined') {
+    return 'server-device'; // Temporary ID for SSR
   }
+  
+  let deviceId = localStorage.getItem('vigneron_device_id');
+  if (!deviceId) {
+    deviceId = `device_${uuidv4()}`;
+    localStorage.setItem('vigneron_device_id', deviceId);
+  }
+  return deviceId;
+}
 
   // Initialize sync mechanisms
   private initializeSync() {
@@ -461,5 +473,15 @@ export class OfflineEventManager {
   }
 }
 
-// Singleton instance
-export const offlineManager = new OfflineEventManager();
+// Singleton instance - only create on client side
+let offlineManagerInstance: OfflineEventManager | null = null;
+
+export const getOfflineManager = () => {
+  if (typeof window !== 'undefined' && !offlineManagerInstance) {
+    offlineManagerInstance = new OfflineEventManager();
+  }
+  return offlineManagerInstance;
+};
+
+// For backward compatibility and easier imports
+export const offlineManager = typeof window !== 'undefined' ? new OfflineEventManager() : null;
